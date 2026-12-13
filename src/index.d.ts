@@ -206,6 +206,7 @@ export interface ConvertMarkdownResult {
 
 import { DocumentPageIR, DocumentMetadata, DocumentIR, ConvertDocumentIROptions } from './ir/types.d.ts';
 export * from './ir/types.d.ts';
+export type { TableDetection, ExtractedTable } from './tables/types.js';
 
 /**
  * Converts a PDF buffer or file path into high-resolution images and Base64 strings.
