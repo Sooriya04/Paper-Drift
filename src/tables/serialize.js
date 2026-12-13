@@ -5,7 +5,8 @@
  *
  * Rules:
  * - Rectangular output: every row in `rows` has exactly `headers.length` cells; empty cells are "".
- * - Merged cells are repeated into each covered column, not stored as spans.
+ * - Merged cells (colspans) are repeated into each covered column, not stored as spans.
+ * - Rowspan limitation: `reconstructTables` does not detect rowspans, so cells covered by a rowspan appear as "" in subsequent rows.
  * - No dependence on `table.cells` (works strictly from `table.matrix`, `table.bbox`, `table.geometry`, and `table.headers`).
  */
 

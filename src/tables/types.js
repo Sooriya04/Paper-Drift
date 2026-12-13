@@ -5,7 +5,8 @@
  *
  * Rules:
  * - Rows are rectangular. Empty cells are "", never undefined.
- * - Merged cells are repeated into each covered column, not stored as spans.
+ * - Merged cells (colspans) are repeated into each covered column, not stored as spans.
+ * - Rowspan limitation: `reconstructTables` does not detect rowspans, so cells covered by a rowspan appear as "" in subsequent rows.
  * - The serializer must not depend on the `cells` array, because the full-grid path does not populate it.
  */
 
