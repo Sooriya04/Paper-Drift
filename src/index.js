@@ -43,8 +43,10 @@ import {
 } from './math/index.js';
 import { parsePdfBundle } from './bundle/index.js';
 import { chunkPdfForRag } from './rag/index.js';
+import { tablesJson } from './tables/index.js';
 
 export {
+  tablesJson,
   chunkPdfForRag,
   parsePdfBundle,
   convertPdfToImages,
@@ -83,6 +85,7 @@ export {
 };
 
 export default {
+  tablesJson,
   chunkPdfForRag,
   parsePdfBundle,
   convertPdfToImages,

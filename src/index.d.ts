@@ -206,7 +206,8 @@ export interface ConvertMarkdownResult {
 
 import { DocumentPageIR, DocumentMetadata, DocumentIR, ConvertDocumentIROptions } from './ir/types.d.ts';
 export * from './ir/types.d.ts';
-export type { TableDetection, ExtractedTable } from './tables/types.js';
+import type { TableDetection, ExtractedTable } from './tables/types.js';
+export type { TableDetection, ExtractedTable };
 
 /**
  * Converts a PDF buffer or file path into high-resolution images and Base64 strings.
@@ -447,7 +448,20 @@ export function chunkPdfForRag(
   options?: ChunkPdfForRagOptions
 ): Promise<RagChunk[]>;
 
+export interface TablesJsonOptions {
+  /** Target page range (e.g. "1-5", "2,4,6", 1, or [1, 2, 3]). Defaults to "all". */
+  pages?: string | number | number[];
+  /** Legacy alias for `pages`. */
+  pageRange?: string | number | number[];
+}
+
+export function tablesJson(
+  input: string | Buffer | Uint8Array,
+  options?: TablesJsonOptions
+): Promise<ExtractedTable[]>;
+
 declare const _default: {
+  tablesJson: typeof tablesJson;
   chunkPdfForRag: typeof chunkPdfForRag;
   parsePdfBundle: typeof parsePdfBundle;
   convertPdfToImages: typeof convertPdfToImages;
