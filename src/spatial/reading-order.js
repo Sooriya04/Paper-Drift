@@ -55,7 +55,8 @@ export function recursiveXyCut(blockList, clipMinX, clipMinY, clipMaxX, clipMaxY
       const isBottom = bb.y >= maxY - 15;
       const isNarrow = bb.w <= 60;
       const isCentered = Math.abs((bb.x + bb.w / 2) - midX) < 60;
-      const isPageNum = b.lines && b.lines.length === 1 && /^\d+$/.test(b.lines[0].text?.trim());
+      const lineText = (b.lines && b.lines.length === 1 ? b.lines[0].text : (b.data?.text || '')).trim();
+      const isPageNum = /^\d{1,4}$/.test(lineText);
       if (isBottom && bb.h <= 18 && (isPageNum || (isNarrow && isCentered))) {
         footers.push(b);
       } else {
@@ -83,11 +84,12 @@ export function recursiveXyCut(blockList, clipMinX, clipMinY, clipMaxX, clipMaxY
     let hasSpanning = false;
     for (let i = 0; i < bLen; i++) {
       const bb = blocks[i].bbox;
-      if (bb.w >= fullWidth * 0.45 && bb.x < bMidX - 8 && (bb.x + bb.w) > bMidX + 8) {
-        const isWide = bb.w > width * 0.50;
+      const crossesMid = bb.x < bMidX - 8 && (bb.x + bb.w) > bMidX + 8;
+      if (crossesMid) {
+        const isWide = bb.w >= fullWidth * 0.45 || bb.w > width * 0.50;
         const blockMidX = bb.x + bb.w / 2;
         const isCentered = Math.abs(blockMidX - bMidX) < width * 0.15;
-        if (isWide || isCentered) {
+        if (isWide || (bb.w >= fullWidth * 0.35 && isCentered)) {
           hasSpanning = true;
           break;
         }
@@ -115,10 +117,11 @@ export function recursiveXyCut(blockList, clipMinX, clipMinY, clipMaxX, clipMaxY
       for (let i = 0; i < sorted.length; i++) {
         const b = sorted[i];
         const bb = b.bbox;
-        const isSpan = bb.w >= fullWidth * 0.45 &&
-                       bb.x < bMidX - 8 &&
-                       (bb.x + bb.w) > bMidX + 8 &&
-                       (bb.w > width * 0.50 || Math.abs((bb.x + bb.w / 2) - bMidX) < width * 0.15);
+        const crossesMid = bb.x < bMidX - 8 && (bb.x + bb.w) > bMidX + 8;
+        const isWide = bb.w >= fullWidth * 0.45 || bb.w > width * 0.50;
+        const blockMidX = bb.x + bb.w / 2;
+        const isCentered = Math.abs(blockMidX - bMidX) < width * 0.15;
+        const isSpan = crossesMid && (isWide || (bb.w >= fullWidth * 0.35 && isCentered));
         if (isSpan) {
           if (curBand.length > 0) {
             res.push(...decompose(curBand));
@@ -168,7 +171,7 @@ export function recursiveXyCut(blockList, clipMinX, clipMinY, clipMaxX, clipMaxY
         if (bb.x + bb.w <= g.mid + 4) left++;
         else if (bb.x >= g.mid - 4) right++;
       }
-      if (left >= 1 && right >= 1) {
+      if (left >= 2 && right >= 2) {
         validGutters.push(g);
       }
     }

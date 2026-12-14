@@ -10,7 +10,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { convertPdfToImages, streamPdfPages, convertPdfToHtml, convertPdfToMarkdown, extractPdfImages, convertPdfToDocumentIR, exportToJson, parsePdfBundle, chunkPdfForRag } from '../src/index.js';
+import { convertPdfToImages, streamPdfPages, convertPdfToHtml, convertPdfToMarkdown, extractPdfImages, convertPdfToDocumentIR, exportToJson, parsePdfBundle, chunkPdfForRag, validatePageRangeSyntax } from '../src/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -34,6 +34,7 @@ High-performance, zero-Chromium WebAssembly PDF to Image, Markdown (GFM), HTML, 
   output           (Optional) Destination file or directory path
 
 \x1b[1mOPTIONS:\x1b[0m
+  -o, --output <path>  Destination file or directory path (alternative to positional [output])
   --format <fmt>       Output format: image (png) | base64 | html | markdown (md) | text | json | ir | bundle | chunks (default: image)
   -i, --extract-images [dir] Extract embedded raster images & vector figures (optional directory)
   --scale <num>        DPI resolution scale factor (default: 2.0 = Retina 144 DPI, 3.0 = 216 DPI)
@@ -53,6 +54,7 @@ High-performance, zero-Chromium WebAssembly PDF to Image, Markdown (GFM), HTML, 
   $ paper-drift paper.pdf --format json                  # Export Structured Document IR JSON
   $ paper-drift paper.pdf bundle.json --format bundle    # Export Unified All-in-One Bundle JSON
   $ paper-drift paper.pdf chunks.json --format chunks    # Export Semantic RAG Chunks JSON
+  $ paper-drift paper.pdf --format chunks -o chunks.json # Export Semantic RAG Chunks JSON via -o flag
   $ paper-drift paper.pdf output.html --format html      # Export standalone HTML viewer
   $ paper-drift paper.pdf output.md --format markdown    # Convert to publication-grade GFM Markdown
   $ paper-drift paper.pdf output.md -i                   # Markdown with embedded images & figures
@@ -60,37 +62,17 @@ High-performance, zero-Chromium WebAssembly PDF to Image, Markdown (GFM), HTML, 
 `);
 }
 
-function validatePageRangeSyntax(rangeStr) {
-  if (typeof rangeStr !== 'string' || !rangeStr.trim()) return false;
-  const s = rangeStr.trim().toLowerCase();
-  if (s === 'all') return true;
-  const parts = s.split(',');
-  for (const part of parts) {
-    const p = part.trim();
-    if (!p) return false;
-    if (/^\d+$/.test(p)) {
-      if (parseInt(p, 10) < 1) return false;
-    } else if (/^\d+\s*-\s*\d+$/.test(p)) {
-      const [start, end] = p.split('-').map(x => parseInt(x.trim(), 10));
-      if (start < 1 || end < 1 || start > end) return false;
-    } else {
-      return false;
-    }
-  }
-  return true;
-}
-
 async function run() {
   const args = process.argv.slice(2);
 
   // Handle CLI daemon subcommand: paper-drift serve [--port <num>]
   if (args[0] === 'serve') {
-    let port = parseInt(process.env.PORT, 10) || 7490;
+    let port = (process.env.PORT && /^\d+$/.test(process.env.PORT)) ? parseInt(process.env.PORT, 10) : 7490;
     for (let i = 1; i < args.length; i++) {
       const arg = args[i];
       if (arg === '--port' || arg === '-p') {
         const portStr = args[++i];
-        if (!portStr || isNaN(parseInt(portStr, 10))) {
+        if (!portStr || !/^\d+$/.test(portStr)) {
           console.error(`\x1b[31m[ERROR]\x1b[0m Invalid or missing port number after ${arg}`);
           process.exit(1);
         }
@@ -158,6 +140,13 @@ Start the paper-drift HTTP microservice daemon and WebAssembly document studio.
         process.exit(1);
       }
       format = val.toLowerCase();
+    } else if (arg === '-o' || arg === '--output') {
+      const val = args[++i];
+      if (!val || val.startsWith('-')) {
+        console.error(`\x1b[31mError: Missing argument for ${arg}\x1b[0m`);
+        process.exit(1);
+      }
+      outputFile = val;
     } else if (arg === '--scale') {
       const val = args[++i];
       if (!val || val.startsWith('-')) {

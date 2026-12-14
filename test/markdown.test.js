@@ -352,6 +352,12 @@ await runAsyncTest('Academic PDFs preserve accurate Title, H1, H2, and H3 hierar
     const resnetRes = await convertPdfToMarkdown(resnetPdf, { pages: '1' });
     assert.ok(resnetRes.markdown.includes('# Deep Residual Learning for Image Recognition'), 'Expected ResNet main title');
     assert.ok(!resnetRes.markdown.includes('## Kaiming He'), 'Authors must not be classified as headings');
+    // Ensure plot axes and tick marks do not corrupt Abstract or generate fake math/tables
+    assert.ok(resnetRes.markdown.includes('We explicitly reformulate the layers as learn-'), 'Abstract learn- text must be present');
+    assert.ok(resnetRes.markdown.includes('ing residual functions with reference to the layer inputs'), 'Abstract continuation must follow cleanly');
+    assert.ok(!resnetRes.markdown.includes('\\frac{20 - layer}{0 1 2 3 4 5 6}'), 'Must not generate fake math fractions from plot axes');
+    assert.ok(!resnetRes.markdown.includes('| 0 0 1 2 3 4 5 6 |'), 'Must not generate fake tables from plot axis tick numbers');
+    assert.ok(!resnetRes.markdown.includes('iter. (1e4)'), 'Axis tick labels must be masked out of body text');
   }
 
   if (fs.existsSync(loraPdf)) {
@@ -369,6 +375,23 @@ await runAsyncTest('Markdown paragraph joining preserves legitimate compound wor
     assert.ok(!res.markdown.includes('stateof-the-art'), 'Must not mangle state-of-the-art into stateof-the-art');
     assert.ok(!res.markdown.includes('re-sults'), 'Typographic wrap must rejoin results');
   }
+});
+
+runTest('classifyTypography classifies margin page numbers and arXiv side banners as margin_artifact', () => {
+  const bodyMode = 10;
+  const pageHeight = 792;
+
+  // Standalone page number in footer
+  const pageNumFooter = { text: '4', left: 303, top: 745, width: 5, height: 9 };
+  assert.strictEqual(classifyTypography(pageNumFooter, bodyMode, pageHeight), 'margin_artifact');
+
+  // Standalone page number in header
+  const pageNumHeader = { text: '12', left: 550, top: 35, width: 10, height: 9 };
+  assert.strictEqual(classifyTypography(pageNumHeader, bodyMode, pageHeight), 'margin_artifact');
+
+  // Vertical margin arXiv watermark
+  const arxivWatermark = { text: 'arXiv:1706.03762v7  [cs.CL]  2 Aug 2023', left: 15, top: 250, width: 25, height: 300 };
+  assert.strictEqual(classifyTypography(arxivWatermark, bodyMode, pageHeight), 'margin_artifact');
 });
 
 console.log('\n\x1b[32m✔ All Markdown, Typography & CLI tests passed successfully!\x1b[0m\n');

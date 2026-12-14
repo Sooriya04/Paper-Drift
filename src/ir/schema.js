@@ -15,6 +15,7 @@ import { reconstructTables, linkMultiPageTables } from '../tables/grid.js';
 import { parsePageRange } from '../converter.js';
 import { recursiveXyCut } from '../spatial/reading-order.js';
 import { extractPdfImages } from '../images/extractor.js';
+import { detectPageFigures, maskFigureContent } from '../images/figures.js';
 import {
   extractPageLinks,
   applyLinksToLine
@@ -216,8 +217,11 @@ export async function convertPdfToDocumentIR(input, options = {}) {
         const { lines, vectors } = extractPageVectorsAndText(page);
         const links = enableLinks ? extractPageLinks(page, doc) : [];
 
+        const figures = detectPageFigures({ bounds, lines, vectors });
+        const { lines: cleanLines, vectors: cleanVectors } = maskFigureContent(lines, vectors, figures);
+
         const rules = [];
-        for (const v of vectors) {
+        for (const v of cleanVectors) {
           rules.push(...rulesFromVector(v));
         }
 
@@ -228,8 +232,11 @@ export async function convertPdfToDocumentIR(input, options = {}) {
           bounds,
           width,
           height,
-          lines,
-          vectors,
+          lines: cleanLines,
+          rawLines: lines,
+          vectors: cleanVectors,
+          rawVectors: vectors,
+          figures,
           rules,
           links
         });
@@ -289,7 +296,14 @@ export async function convertPdfToDocumentIR(input, options = {}) {
         ...Array.from(claimedLineIndices).map(idx => pData.lines[idx])
       ]);
 
-      const proseLines = pData.lines.filter(l => !claimedLines.has(l));
+      const proseLines = pData.lines.filter(l => {
+        if (claimedLines.has(l)) return false;
+        const t = (l.text || '').trim();
+        if (!t) return false;
+        if (l.left < 50 && (l.height > l.width * 1.5 || /arxiv:\s*\d{4}\.\d{4,5}/i.test(t))) return false;
+        if (/^\d{1,4}$/.test(t) && (l.top <= 55 || l.top >= pData.height - 55)) return false;
+        return true;
+      });
 
       // Construct temporary spatial blocks for reading-order sorting
       const blocksToOrder = [

@@ -123,7 +123,7 @@ await runAsyncTest('API endpoints return 400 Bad Request on invalid query parame
     assert.strictEqual(res1.status, 400, 'Expected 400 for invalid pages on parse-full');
     const json1 = await res1.json();
     assert.strictEqual(json1.success, false);
-    assert.ok(json1.error.includes('No matching pages found'));
+    assert.ok(json1.error.includes('No matching pages found') || json1.error.includes('Invalid page range syntax'));
 
     // 2. Invalid scale on /api/parse-full
     const res2 = await fetch(`http://localhost:${port}/api/parse-full?scale=-5`, {
@@ -145,7 +145,7 @@ await runAsyncTest('API endpoints return 400 Bad Request on invalid query parame
     assert.strictEqual(res3.status, 400, 'Expected 400 for invalid pages on convert-markdown');
     const json3 = await res3.json();
     assert.strictEqual(json3.success, false);
-    assert.ok(json3.error.includes('No matching pages found'));
+    assert.ok(json3.error.includes('No matching pages found') || json3.error.includes('Invalid page range syntax'));
   } finally {
     await new Promise(resolve => server.close(resolve));
   }
@@ -295,7 +295,7 @@ await runAsyncTest('/api/health returns 200 OK with status, uptime, version, and
     assert.strictEqual(typeof data.version, 'string');
     assert.strictEqual(typeof data.activeRequests, 'number');
     assert.strictEqual(typeof data.maxConcurrent, 'number');
-    assert.strictEqual(data.version, '0.1.5');
+    assert.strictEqual(data.version, '0.1.6');
 
     // 2. HEAD /api/health returns 200 without body
     const resHead = await fetch(`http://localhost:${port}/api/health`, { method: 'HEAD' });
@@ -351,9 +351,54 @@ await runAsyncTest('Static file server enforces strict path boundary check and b
     // 4. Non-existent file within directory boundary returns 404
     const res404 = await fetch(`http://localhost:${port}/nonexistent.xyz`);
     assert.strictEqual(res404.status, 404);
+
+    // 5. Direct access to server.js returns 403 Access denied
+    const resServerJs = await fetch(`http://localhost:${port}/server.js`);
+    assert.strictEqual(resServerJs.status, 403, 'Expected 403 for /server.js');
+    const textServerJs = await resServerJs.text();
+    assert.strictEqual(textServerJs, 'Access denied');
   } finally {
     await new Promise(resolve => server.close(resolve));
   }
+});
+
+await runAsyncTest('parsePdfBundle populates rawPagesData[i].tables and extractBundleSections reuses precomputed tables', async () => {
+  const { extractBundleSections } = await import('../src/bundle/sections.js');
+  const { convertPdfToMarkdown } = await import('../src/markdown/converter.js');
+
+  const rawPagesData = [{
+    index: 0,
+    pageIndex: 0,
+    pageNumber: 1,
+    width: 612,
+    height: 792,
+    lines: [],
+    rules: [],
+    links: [],
+    mathItems: [],
+    claimedLineIndices: new Set(),
+    tables: null
+  }];
+
+  await convertPdfToMarkdown(attentionPdf, { pagesData: rawPagesData, pages: '1' });
+  assert.ok(Array.isArray(rawPagesData[0].tables), 'convertPdfToMarkdown should populate rawPagesData[0].tables');
+
+  // Verify extractBundleSections reuses page.tables directly without recomputation
+  const precomputedTables = [{ bbox: [0, 0, 100, 100], linesInside: [], markdown: '| Col1 |\n|---|' }];
+  const testPage = {
+    pageNumber: 1,
+    width: 612,
+    height: 792,
+    lines: [],
+    tables: precomputedTables
+  };
+  const sections = extractBundleSections([testPage]);
+  assert.ok(Array.isArray(sections));
+
+  // Run full parsePdfBundle to ensure end-to-end bundle creation preserves tables and sections
+  const bundle = await parsePdfBundle(attentionPdf, { pages: '1' });
+  assert.strictEqual(bundle.success, true);
+  assert.ok(Array.isArray(bundle.sections));
 });
 
 await runAsyncTest('startServer caps port retries at base port + MAX_PORT_RETRIES on repeated EADDRINUSE', async () => {
@@ -378,6 +423,86 @@ await runAsyncTest('startServer caps port retries at base port + MAX_PORT_RETRIE
   const exitCode = await new Promise(resolve => child.on('exit', resolve));
   assert.strictEqual(exitCode, 1, 'Expected process to exit with code 1 when retries exceeded');
   assert.ok(stderr.includes('max retries: 10'), `Expected max retries error log in stderr, got: ${stderr}`);
+});
+
+await runAsyncTest('API endpoints return 400 Bad Request on empty or corrupt/non-PDF payloads', async () => {
+  const { server } = await import('../server/server.js');
+
+  await new Promise(resolve => server.listen(0, resolve));
+  const port = server.address().port;
+
+  const endpoints = ['/api/parse-full', '/api/chunk-rag', '/api/convert-markdown'];
+
+  try {
+    for (const ep of endpoints) {
+      // 1. Empty body (0 bytes)
+      const emptyRes = await fetch(`http://localhost:${port}${ep}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/pdf' },
+        body: Buffer.alloc(0)
+      });
+      assert.strictEqual(emptyRes.status, 400, `Expected 400 for empty body on ${ep}`);
+      const emptyJson = await emptyRes.json();
+      assert.strictEqual(emptyJson.success, false);
+      assert.ok(
+        emptyJson.error.toLowerCase().includes('empty'),
+        `Expected error message mentioning empty on ${ep}, got: ${emptyJson.error}`
+      );
+
+      // 2. Corrupt / non-PDF payload
+      const corruptRes = await fetch(`http://localhost:${port}${ep}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/pdf' },
+        body: Buffer.from('not-a-pdf')
+      });
+      assert.strictEqual(corruptRes.status, 400, `Expected 400 for corrupt body on ${ep}`);
+      const corruptJson = await corruptRes.json();
+      assert.strictEqual(corruptJson.success, false);
+      assert.ok(
+        corruptJson.error.includes('Failed to open PDF document') ||
+        corruptJson.error.toLowerCase().includes('cannot') ||
+        corruptJson.error.toLowerCase().includes('no objects'),
+        `Expected error message on ${ep}, got: ${corruptJson.error}`
+      );
+    }
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+await runAsyncTest('API endpoints return 400 Bad Request on mixed invalid page ranges (e.g. pages=1,foo)', async () => {
+  const { server } = await import('../server/server.js');
+
+  await new Promise(resolve => server.listen(0, resolve));
+  const port = server.address().port;
+
+  try {
+    const pdfBuf = fs.readFileSync(attentionPdf);
+
+    // 1. /api/parse-full?pages=1,foo
+    const res1 = await fetch(`http://localhost:${port}/api/parse-full?pages=1,foo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/pdf' },
+      body: pdfBuf
+    });
+    assert.strictEqual(res1.status, 400, 'Expected 400 for pages=1,foo on parse-full');
+    const json1 = await res1.json();
+    assert.strictEqual(json1.success, false);
+    assert.ok(json1.error.includes('Invalid page range syntax'));
+
+    // 2. /api/chunk-rag?pages=1,foo
+    const res2 = await fetch(`http://localhost:${port}/api/chunk-rag?pages=1,foo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/pdf' },
+      body: pdfBuf
+    });
+    assert.strictEqual(res2.status, 400, 'Expected 400 for pages=1,foo on chunk-rag');
+    const json2 = await res2.json();
+    assert.strictEqual(json2.success, false);
+    assert.ok(json2.error.includes('Invalid page range syntax'));
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
 });
 
 console.log('\n\x1b[32m✔ All Unified PDF Bundle Parser tests passed successfully!\x1b[0m\n');

@@ -17,6 +17,7 @@ import { parsePageRange } from '../converter.js';
 import { recursiveXyCut } from '../spatial/reading-order.js';
 import { extractPdfImages } from '../images/extractor.js';
 import { readPageRasterImages } from '../images/raster.js';
+import { detectPageFigures, maskFigureContent } from '../images/figures.js';
 import {
   extractPageLinks,
   buildDocumentDestinations,
@@ -65,7 +66,18 @@ export async function convertPdfToMarkdown(input, options = {}) {
     throw new TypeError('Input must be a valid file path string, Buffer, or Uint8Array.');
   }
 
-  const doc = options.doc || mupdf.Document.openDocument(pdfBuffer, 'application/pdf');
+  if (pdfBuffer.length === 0) {
+    throw new Error('Empty PDF payload: input buffer contains 0 bytes.');
+  }
+
+  let doc = options.doc;
+  if (!doc) {
+    try {
+      doc = mupdf.Document.openDocument(pdfBuffer, 'application/pdf');
+    } catch (err) {
+      throw new Error('Failed to open PDF document: ' + err.message);
+    }
+  }
   const shouldDestroyDoc = !options.doc;
   try {
     const totalPages = doc.countPages();
@@ -108,12 +120,21 @@ export async function convertPdfToMarkdown(input, options = {}) {
                 img.bounds = bounds;
               }
 
+              const figures = detectPageFigures({
+                bounds,
+                lines,
+                vectors,
+                contentImages: pageImages
+              });
+
+              const { lines: cleanLines, vectors: cleanVectors } = maskFigureContent(lines, vectors, figures);
+
               const rules = [];
-              for (const v of vectors) {
+              for (const v of cleanVectors) {
                 rules.push(...rulesFromVector(v));
               }
 
-              const { mathItems, claimedLineIndices } = reconstructPageMath(lines, vectors, width, height);
+              const { mathItems, claimedLineIndices } = reconstructPageMath(cleanLines, cleanVectors, width, height);
 
               rawPagesData.push({
                 index: pageIndex,
@@ -122,8 +143,11 @@ export async function convertPdfToMarkdown(input, options = {}) {
                 bounds,
                 width,
                 height,
-                lines,
-                vectors,
+                lines: cleanLines,
+                rawLines: lines,
+                vectors: cleanVectors,
+                rawVectors: vectors,
+                figures,
                 rules,
                 links,
                 rasterImages: pageImages,
@@ -207,7 +231,8 @@ export async function convertPdfToMarkdown(input, options = {}) {
         // Extract tables
         let pageTables = [];
         if (enableTables) {
-          pageTables = reconstructTables(validRules, pData.lines, pData.width, pData.height);
+          pageTables = pData.tables || reconstructTables(validRules, pData.lines, pData.width, pData.height);
+          pData.tables = pageTables;
           totalTablesCount += pageTables.length;
         }
 
@@ -227,10 +252,13 @@ export async function convertPdfToMarkdown(input, options = {}) {
           ...Array.from(claimedLineIndices).map(idx => pData.lines[idx])
         ]);
 
-        // Remaining prose lines (filtering out vertical running margin lines like arXiv side banners)
+        // Remaining prose lines (filtering out margin artifacts like standalone page numbers and vertical running lines)
         const proseLines = pData.lines.filter(l => {
           if (claimedLines.has(l)) return false;
-          if (stripRepeatedLines && l.left < 45 && l.height > l.width * 2) return false;
+          if (stripRepeatedLines) {
+            const role = classifyTypography(l, bodyMode, pData.height, pData.pageIndex);
+            if (role === 'margin_artifact') return false;
+          }
           return true;
         });
 
@@ -286,7 +314,11 @@ export async function convertPdfToMarkdown(input, options = {}) {
           if (!lines || lines.length === 0) return '';
           const rawJoined = lines.join('\n');
           const repaired = repairHyphenation(rawJoined);
-          return repaired.split('\n').join(' ');
+          let text = repaired.split('\n').join(' ');
+          // Heal broken inline math fragments (fractions, matrix subscripts)
+          text = text.replace(/√\s*1\s*([a-zA-Z]+)\b/g, '1 / √$1')
+                     .replace(/\bW\s+([QKV])\s+i\b/g, 'W^$1_i');
+          return text;
         }
 
         function flushParagraph() {
@@ -450,9 +482,10 @@ export async function convertPdfToMarkdown(input, options = {}) {
                 // Check if vertical gap, preceding colon, or column switch indicates a paragraph break
                 const lineBottom = lastLine ? (lastLine.bottom || (lastLine.top + lastLine.height)) : null;
                 const lineGap = (lastLine && lineBottom !== null) ? (line.top - lineBottom) : 0;
-                const isSignificantGap = lastLine && lineGap > Math.max(6, bodyMode * 0.5);
+                const isSameLine = lastLine && (Math.abs(line.top - lastLine.top) <= 5.0 || (Math.min(line.bottom, lineBottom) - Math.max(line.top, lastLine.top) > 2));
+                const isSignificantGap = !isSameLine && lastLine && lineGap > Math.max(6, bodyMode * 0.5);
                 const prevEndedWithColon = lastLine && (lastLine.text || '').trim().endsWith(':');
-                const isColumnSwitch = lastLine && (line.top < lastLine.top - 10 || Math.abs(line.left - lastLine.left) > pData.width * 0.25);
+                const isColumnSwitch = !isSameLine && lastLine && (line.top < lastLine.top - 25);
 
                 if (isSignificantGap || prevEndedWithColon || isColumnSwitch) {
                   flushParagraph();

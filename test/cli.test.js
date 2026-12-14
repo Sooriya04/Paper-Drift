@@ -75,6 +75,17 @@ try {
     if (JSON.stringify(range6) !== JSON.stringify([0, 1, 3])) throw new Error(`Array range should be deduplicated and sorted: ${JSON.stringify(range6)}`);
   });
 
+  runTest('parsePageRange() throws on invalid syntax (1,foo, foo, 1,,2, 0, 5-2)', () => {
+    const invalidRanges = ['1,foo', 'foo', '1,,2', '0', '5-2'];
+    for (const invalid of invalidRanges) {
+      assert.throws(
+        () => parsePageRange(invalid, 10),
+        /Invalid page range syntax/,
+        `Expected parsePageRange to throw for "${invalid}"`
+      );
+    }
+  });
+
   // 2. CLI --help flag
   runTest('CLI responds to --help flag', () => {
     const output = execSync('node bin/cli.js --help', { encoding: 'utf-8' });
@@ -163,10 +174,48 @@ try {
     assert.throws(() => {
       execSync(`node bin/cli.js "${samplePdfPath}" --pages 0`, { stdio: 'pipe' });
     });
+    // Missing output argument
+    assert.throws(() => {
+      execSync(`node bin/cli.js "${samplePdfPath}" -o`, { stdio: 'pipe' });
+    });
+    assert.throws(() => {
+      execSync(`node bin/cli.js "${samplePdfPath}" --output`, { stdio: 'pipe' });
+    });
+    assert.throws(() => {
+      execSync(`node bin/cli.js "${samplePdfPath}" -o --format chunks`, { stdio: 'pipe' });
+    });
     // Non-existent PDF input
     assert.throws(() => {
       execSync('node bin/cli.js non_existent_file.pdf', { stdio: 'pipe' });
     });
+  });
+
+  // 7c. CLI -o and --output flag support
+  const cliOutputFlagAfter = path.join(resultsOutputDir, 'sample-flag-after.json');
+  runTest('CLI supports -o flag after input file', () => {
+    if (fs.existsSync(cliOutputFlagAfter)) fs.unlinkSync(cliOutputFlagAfter);
+    execSync(`node bin/cli.js "${samplePdfPath}" --format chunks -o "${cliOutputFlagAfter}"`, { stdio: 'pipe' });
+    if (!fs.existsSync(cliOutputFlagAfter)) throw new Error('Output file was not created');
+    const parsed = JSON.parse(fs.readFileSync(cliOutputFlagAfter, 'utf-8'));
+    assert.ok(Array.isArray(parsed));
+  });
+
+  const cliOutputFlagBefore = path.join(resultsOutputDir, 'sample-flag-before.json');
+  runTest('CLI supports -o flag before input file', () => {
+    if (fs.existsSync(cliOutputFlagBefore)) fs.unlinkSync(cliOutputFlagBefore);
+    execSync(`node bin/cli.js -o "${cliOutputFlagBefore}" "${samplePdfPath}" --format chunks`, { stdio: 'pipe' });
+    if (!fs.existsSync(cliOutputFlagBefore)) throw new Error('Output file was not created');
+    const parsed = JSON.parse(fs.readFileSync(cliOutputFlagBefore, 'utf-8'));
+    assert.ok(Array.isArray(parsed));
+  });
+
+  const cliOutputLongFlag = path.join(resultsOutputDir, 'sample-long-flag.json');
+  runTest('CLI supports --output flag', () => {
+    if (fs.existsSync(cliOutputLongFlag)) fs.unlinkSync(cliOutputLongFlag);
+    execSync(`node bin/cli.js "${samplePdfPath}" --output "${cliOutputLongFlag}" --format json`, { stdio: 'pipe' });
+    if (!fs.existsSync(cliOutputLongFlag)) throw new Error('Output file was not created');
+    const parsed = JSON.parse(fs.readFileSync(cliOutputLongFlag, 'utf-8'));
+    assert.strictEqual(typeof parsed.metadata.title, 'string');
   });
 
   // 7b. CLI JSON format export
@@ -281,6 +330,17 @@ try {
       assert.strictEqual(err.status, 1);
     }
     assert.strictEqual(threw, true, 'Expected invalid port to exit with non-zero status');
+
+    // Strict integer validation: trailing garbage, decimals, non-numeric
+    assert.throws(() => {
+      execSync('node bin/cli.js serve --port 7490abc', { stdio: 'pipe' });
+    });
+    assert.throws(() => {
+      execSync('node bin/cli.js serve --port 7490.5', { stdio: 'pipe' });
+    });
+    assert.throws(() => {
+      execSync('node bin/cli.js serve -p abc', { stdio: 'pipe' });
+    });
   });
 
   runTest('CLI serve rejects unknown arguments', () => {
