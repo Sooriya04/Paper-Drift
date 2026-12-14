@@ -766,11 +766,29 @@ export function reconstructTables(rules = [], lines, pageWidth = 612, pageHeight
       const numGridCols = fullXCoords.length - 1;
 
       if (numGridRows >= 1 && numGridCols >= 2) {
-        const gridCells = Array.from({ length: numGridRows }, () => Array.from({ length: numGridCols }, () => []));
+        const allWords = linesInside.flatMap(getWordsFromLine);
+        const refinedXCoords = [fullXCoords[0]];
+        for (let c = 0; c < numGridCols; c++) {
+          const spanLeft = fullXCoords[c];
+          const spanRight = fullXCoords[c + 1];
+          const spanWords = allWords.filter(w => {
+            const wMidX = (w.left + w.right) / 2;
+            return wMidX >= spanLeft - snap && wMidX <= spanRight + snap;
+          });
+          const subCols = projectColumnGutters(spanWords, spanLeft, spanRight, snap);
+          if (subCols.length > 3) {
+            for (let k = 1; k < subCols.length - 1; k++) {
+              refinedXCoords.push(subCols[k]);
+            }
+          }
+          refinedXCoords.push(spanRight);
+        }
+        const effectiveCols = refinedXCoords.length - 1;
+
+        const bandLines = Array.from({ length: numGridRows }, () => []);
 
         for (const line of linesInside) {
           const lMidY = (line.top + line.bottom) / 2;
-          const lMidX = (line.left + line.right) / 2;
 
           let rIdx = numGridRows - 1;
           for (let r = 0; r < numGridRows; r++) {
@@ -780,23 +798,77 @@ export function reconstructTables(rules = [], lines, pageWidth = 612, pageHeight
             }
           }
 
-          let cIdx = numGridCols - 1;
-          for (let c = 0; c < numGridCols; c++) {
-            if (lMidX >= fullXCoords[c] - snap && lMidX < fullXCoords[c + 1] + snap) {
-              cIdx = c;
-              break;
-            }
-          }
-
-          gridCells[rIdx][cIdx].push(line.text);
+          bandLines[rIdx].push(line);
         }
 
-        const matrix = gridCells.map(row => row.map(cellLines => cellLines.join(' ').trim()));
-        const nonEmptyRows = matrix.filter(r => r.some(c => c.length > 0));
+        const assignRowCols = (rowLines) => {
+          const cols = Array.from({ length: effectiveCols }, () => []);
+          for (const line of rowLines) {
+            const lLeft = line.left ?? (line.bbox ? line.bbox[0] : 0);
+            const lRight = line.right ?? (line.bbox ? line.bbox[2] : 0);
+            const crossesCols = refinedXCoords.some(b => b > lLeft + 4 && b < lRight - 4);
+            const tokens = (crossesCols || /\s{2,}|\t/.test(line.text || ''))
+              ? getWordsFromLine(line)
+              : [{ text: (line.text || '').trim(), left: lLeft, right: lRight }];
+
+            for (const tok of tokens) {
+              if (!tok.text) continue;
+              const tMidX = (tok.left + tok.right) / 2;
+              let cIdx = effectiveCols - 1;
+              for (let c = 0; c < effectiveCols; c++) {
+                if (tMidX >= refinedXCoords[c] - snap && tMidX < refinedXCoords[c + 1] + snap) {
+                  cIdx = c;
+                  break;
+                }
+              }
+              cols[cIdx].push(tok.text);
+            }
+          }
+          return cols.map(cellLines => cellLines.join(' ').trim());
+        };
+
+        const bandClustersList = bandLines.map(b =>
+          b.length > 0 ? groupLinesIntoRows(b, snap, []) : []
+        );
+        const firstBodyBandIdx = bandClustersList.findIndex(clusters => clusters.length > 1);
+
+        const nonEmptyRows = [];
+        let headerRows;
+        for (let r = 0; r < numGridRows; r++) {
+          if (bandLines[r].length === 0) continue;
+          if (firstBodyBandIdx > 0 && r === firstBodyBandIdx) {
+            headerRows = nonEmptyRows.length;
+          }
+          const bandClusters = bandClustersList[r];
+          if (bandClusters.length > 1) {
+            for (const cluster of bandClusters) {
+              const row = assignRowCols(cluster.lines);
+              if (row.some(c => c.length > 0)) {
+                nonEmptyRows.push(row);
+              }
+            }
+          } else {
+            const row = assignRowCols(bandLines[r]);
+            if (row.some(c => c.length > 0)) {
+              nonEmptyRows.push(row);
+            }
+          }
+        }
 
         if (nonEmptyRows.length >= 2) {
-          const alignments = buildAlignments(nonEmptyRows, numGridCols);
+          const alignments = buildAlignments(nonEmptyRows, effectiveCols);
           const markdown = renderPipeTable(nonEmptyRows, alignments);
+
+          const geometry = {
+            isFullGrid: true,
+            rows: nonEmptyRows.length,
+            cols: effectiveCols,
+            colBoundaries: refinedXCoords,
+            rowBoundaries: fullYCoords
+          };
+          if (headerRows !== undefined) {
+            geometry.headerRows = headerRows;
+          }
 
           tables.push({
             bbox: [left, top, right, bottom],
@@ -804,13 +876,7 @@ export function reconstructTables(rules = [], lines, pageWidth = 612, pageHeight
             matrix: nonEmptyRows,
             linesInside,
             claimedLines: linesInside,
-            geometry: {
-              isFullGrid: true,
-              rows: numGridRows,
-              cols: numGridCols,
-              colBoundaries: fullXCoords,
-              rowBoundaries: fullYCoords
-            }
+            geometry
           });
           continue;
         }
