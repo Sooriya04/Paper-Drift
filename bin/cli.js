@@ -10,7 +10,8 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { convertPdfToImages, streamPdfPages, convertPdfToHtml, convertPdfToMarkdown, extractPdfImages, convertPdfToDocumentIR, exportToJson, parsePdfBundle, chunkPdfForRag, validatePageRangeSyntax } from '../src/index.js';
+import { convertPdfToImages, streamPdfPages, convertPdfToHtml, convertPdfToMarkdown, extractPdfImages, convertPdfToDocumentIR, exportToJson, parsePdfBundle, chunkPdfForRag, validatePageRangeSyntax, tablesJson } from '../src/index.js';
+import { toCsv } from '../src/tables/csv.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,6 +28,7 @@ High-performance, zero-Chromium WebAssembly PDF to Image, Markdown (GFM), HTML, 
 
 \x1b[1mUSAGE:\x1b[0m
   $ paper-drift <input.pdf> [output] [options]
+  $ paper-drift extract-tables <input.pdf> --out <dir> [--page <range>]
   $ paper-drift serve [--port <num>]
 
 \x1b[1mARGUMENTS:\x1b[0m
@@ -109,6 +111,80 @@ Start the paper-drift HTTP microservice daemon and WebAssembly document studio.
     const { startServer } = await import('../server/server.js');
     await startServer(port);
     return;
+  }
+
+  // Handle extract-tables subcommand: paper-drift extract-tables <pdf> --out <dir> [--page <range>]
+  if (args[0] === 'extract-tables') {
+    const printExtractTablesUsage = () => {
+      console.error('Usage: paper-drift extract-tables <pdf> --out <dir> [--page <range>]');
+    };
+
+    let pdfArg = null;
+    let outDirArg = null;
+    let pageArg = null;
+
+    for (let i = 1; i < args.length; i++) {
+      const arg = args[i];
+      if (arg === '-h' || arg === '--help') {
+        console.log('Usage: paper-drift extract-tables <pdf> --out <dir> [--page <range>]');
+        process.exit(0);
+      } else if (arg === '--out') {
+        const val = args[++i];
+        if (!val || val.startsWith('-')) {
+          printExtractTablesUsage();
+          process.exit(1);
+        }
+        outDirArg = val;
+      } else if (arg === '--page' || arg === '--pages') {
+        const val = args[++i];
+        if (!val || val.startsWith('-')) {
+          printExtractTablesUsage();
+          process.exit(1);
+        }
+        if (!validatePageRangeSyntax(val)) {
+          console.error(`Error: Invalid page range "${val}".`);
+          process.exit(1);
+        }
+        pageArg = val;
+      } else if (arg.startsWith('-')) {
+        console.error(`Error: Unknown option for extract-tables: ${arg}`);
+        printExtractTablesUsage();
+        process.exit(1);
+      } else if (!pdfArg) {
+        pdfArg = arg;
+      } else {
+        console.error(`Error: Unexpected argument: ${arg}`);
+        printExtractTablesUsage();
+        process.exit(1);
+      }
+    }
+
+    if (!pdfArg || !outDirArg) {
+      printExtractTablesUsage();
+      process.exit(1);
+    }
+
+    const resolvedPdf = path.resolve(process.cwd(), pdfArg);
+    if (!fs.existsSync(resolvedPdf)) {
+      console.error(`Error: Input file does not exist: ${resolvedPdf}`);
+      process.exit(1);
+    }
+
+    const resolvedOut = path.resolve(process.cwd(), outDirArg);
+    fs.mkdirSync(resolvedOut, { recursive: true });
+
+    const tables = await tablesJson(resolvedPdf, pageArg ? { pages: pageArg } : {});
+    if (tables.length === 0) {
+      console.log('no tables found');
+      process.exit(0);
+    }
+
+    for (const table of tables) {
+      const destPath = path.join(resolvedOut, `${table.id}.csv`);
+      fs.writeFileSync(destPath, toCsv(table), 'utf-8');
+      console.log(destPath);
+    }
+    process.exit(0);
   }
 
   if (args.length === 0 || args.includes('-h') || args.includes('--help')) {

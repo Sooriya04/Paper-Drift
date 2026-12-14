@@ -7,10 +7,12 @@
 
 import { execSync } from 'child_process';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import assert from 'assert';
 import { fileURLToPath } from 'url';
-import { convertPdfToHtml, convertPdfToImages, parsePageRange } from '../src/index.js';
+import { convertPdfToHtml, convertPdfToImages, parsePageRange, tablesJson } from '../src/index.js';
+import { toCsv } from '../src/tables/csv.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -352,6 +354,33 @@ try {
       assert.strictEqual(err.status, 1);
     }
     assert.strictEqual(threw, true, 'Expected unknown flag to exit with non-zero status');
+  });
+
+  // 15. CLI extract-tables command tests
+  await runAsyncTest('CLI extract-tables writes one CSV per table for LoRA page 8', async () => {
+    const loraPdf = path.resolve(__dirname, 'fixtures/benchmarks/03-lora-low-rank-adaptation.pdf');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'paper-drift-extract-tables-'));
+    try {
+      const out = execSync(
+        `node bin/cli.js extract-tables "${loraPdf}" --out "${tmpDir}" --page 8`,
+        { cwd: path.resolve(__dirname, '..'), encoding: 'utf-8' }
+      );
+      const writtenLines = out.trim().split(/\r?\n/);
+      assert.strictEqual(writtenLines.length, 3);
+
+      const expectedNames = ['p8-table1.csv', 'p8-table2.csv', 'p8-table3.csv'];
+      for (const name of expectedNames) {
+        const filePath = path.join(tmpDir, name);
+        assert.ok(fs.existsSync(filePath), `Expected CSV file: ${filePath}`);
+      }
+
+      const expectedTables = await tablesJson(loraPdf, { pages: '8' });
+      const firstExpectedHeaderLine = toCsv({ headers: expectedTables[0].headers, rows: [] });
+      const firstActualLine = fs.readFileSync(path.join(tmpDir, 'p8-table1.csv'), 'utf-8').split(/\r?\n/)[0];
+      assert.strictEqual(firstActualLine, firstExpectedHeaderLine);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 
   console.log('\n\x1b[32m✔ All tests completed successfully! Outputs preserved in test/results/cli-test/\x1b[0m\n');
